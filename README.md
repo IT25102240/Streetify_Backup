@@ -24,14 +24,10 @@ Streetify/
 ├── 🗄️ database/                  # SQL Server DDL schemas, test seeds & stored queries
 │   ├── 01_schema_ddl.sql         # Complete DDL tables, foreign keys & indexes
 │   ├── 02_seed_data.sql          # Master seed script with valid BCrypt passwords
-│   ├── 03_team_member_queries.sql# Individual queries per team member for viva demo
-│   └── 04_utility_test_scripts.sql# Testing shortcuts, state modifiers & table counts
-│
-└── 📚 docs/                      # University coursework deliverables & system models
-    ├── EER Diagrams & Schemas    # Database relational design
-    ├── Activity & Sequence       # Architectural behavior workflows
-    ├── Use Case Specifications   # Functional requirements
-    └── Proposal Report           # Project scope & specification documents
+│   ├── 03_team_member_queries.sql# Individual queries per team member
+│   ├── 04_utility_test_scripts.sql# Testing shortcuts, state modifiers & table counts
+│   ├── 06_stored_procedure.sql   # Stored procedures
+│   └── 07_trigger.sql            # Database triggers
 ```
 
 ---
