@@ -292,7 +292,9 @@ export default function App() {
           if (role !== "admin" && role !== group) return null;
           if (group === "support" && role !== "admin" && adminRole !== "SUPER_ADMIN") return null;
 
-          const items = NAV.filter(n => n.group === group);
+          const items = NAV.filter(n =>
+            n.group === group || (role === "driver" && group === "driver" && n.key === "history")
+          );
           return (
             <div
               key={group}

@@ -42,6 +42,7 @@ export default function ScreenHistory() {
   const [error, setError] = useState("");
 
   const userRole = tabStorage.getItem("user_role") || "passenger";
+  const isDriverOnly = userRole.toLowerCase() === "driver";
 
   const fetchForMode = async (m: ViewMode) => {
     setLoading(true);
@@ -55,10 +56,13 @@ export default function ScreenHistory() {
         setPassengerTrips(data || []);
       }
     } catch (err: any) {
-      console.warn("Backend history fetch fallback:", err);
-      // Fallback to sample data if backend endpoint is unavailable or role lacks permission
-      if (m === "driver" && driverTrips.length === 0) setDriverTrips(DRIVER_TRIPS);
-      if (m === "passenger" && passengerTrips.length === 0) setPassengerTrips(PASSENGER_TRIPS);
+      console.warn("Backend history fetch error:", err);
+      if (m === "driver") {
+        setError("Could not load driver trip history from database.");
+        setDriverTrips([]);
+      } else if (passengerTrips.length === 0) {
+        setPassengerTrips(PASSENGER_TRIPS);
+      }
     } finally {
       setLoading(false);
     }
@@ -104,17 +108,25 @@ export default function ScreenHistory() {
       <div className="max-w-2xl mx-auto space-y-5">
         <div className="flex items-start justify-between flex-wrap gap-3">
           <div>
-            <h1 className="text-2xl font-extrabold text-white">Trip History</h1>
-            <p className="text-sm text-slate-500 mt-0.5">Browse past rides, download receipts, and re-book</p>
+            <h1 className="text-2xl font-extrabold text-white">
+              {isDriverOnly ? "My Driver Trip History" : "Trip History"}
+            </h1>
+            <p className="text-sm text-slate-500 mt-0.5">
+              {isDriverOnly
+                ? "Your completed and cancelled trips saved in the database"
+                : "Browse past rides, download receipts, and re-book"}
+            </p>
           </div>
-          <div className="flex bg-navy border-eco/10 border border-slate-800 rounded-xl p-1 gap-1">
-            {(["passenger", "driver"] as ViewMode[]).map(m => (
-              <button key={m} onClick={() => handleModeChange(m)}
-                className={`px-4 py-1.5 rounded-lg text-sm font-bold transition-all capitalize ${mode === m ? "bg-blue-700 text-white" : "text-slate-500 hover:text-slate-200"}`}>
-                {m === "passenger" ? "🧍 As Passenger" : "🚗 As Driver"}
-              </button>
-            ))}
-          </div>
+          {!isDriverOnly && (
+            <div className="flex bg-navy border-eco/10 border border-slate-800 rounded-xl p-1 gap-1">
+              {(["passenger", "driver"] as ViewMode[]).map(m => (
+                <button key={m} onClick={() => handleModeChange(m)}
+                  className={`px-4 py-1.5 rounded-lg text-sm font-bold transition-all capitalize ${mode === m ? "bg-blue-700 text-white" : "text-slate-500 hover:text-slate-200"}`}>
+                  {m === "passenger" ? "🧍 As Passenger" : "🚗 As Driver"}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Loading / Error states */}

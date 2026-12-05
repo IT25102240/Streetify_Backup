@@ -140,9 +140,12 @@ export const SRI_LANKA_DEMO_LOCATIONS = [
   { name: "Lake Gregory, Nuwara Eliya", addr: "Peradeniya-Badulla Rd, Nuwara Eliya", lat: 6.9530, lng: 80.7819 },
 ];
 
-function getRandomSriLankaLocation() {
-  const idx = Math.floor(Math.random() * SRI_LANKA_DEMO_LOCATIONS.length);
-  return SRI_LANKA_DEMO_LOCATIONS[idx];
+function isNearCoords(
+  a: { lat: number; lng: number } | null | undefined,
+  b: { lat: number; lng: number } | null | undefined
+): boolean {
+  if (!a || !b) return false;
+  return Math.abs(a.lat - b.lat) < 0.0015 && Math.abs(a.lng - b.lng) < 0.0015;
 }
 
 function generate12DemoDrivers(bLat: number, bLng: number): DriverState[] {
@@ -166,14 +169,21 @@ function generate12DemoDrivers(bLat: number, bLng: number): DriverState[] {
   ];
 }
 
+const INITIAL_MAP_CENTER = {
+  lat: 7.2906,
+  lng: 80.6337,
+};
+
 export default function ScreenBooking() {
-  const [randomStartLoc] = useState(() => getRandomSriLankaLocation());
-  const [pickup, setPickup]       = useState(randomStartLoc.addr);
+  /* Real GPS location with multi-tier fallback */
+  const { coords: myCoords, error: geoError, loading: geoLoading, refetch: refetchGps } = useGeolocation();
+
+  const [pickup, setPickup]       = useState("Detecting current location…");
   const [dropoff, setDropoff]     = useState("");
-  const [pickupCoords, setPickupCoords] = useState<{ lat: number; lng: number }>({
-    lat: randomStartLoc.lat,
-    lng: randomStartLoc.lng,
-  });
+  const [pickupCoords, setPickupCoords] = useState<{ lat: number; lng: number }>(() => ({
+    lat: myCoords?.lat ?? INITIAL_MAP_CENTER.lat,
+    lng: myCoords?.lng ?? INITIAL_MAP_CENTER.lng,
+  }));
   const [dropoffCoords, setDropoffCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [mapTargetMode, setMapTargetMode] = useState<"pickup" | "dropoff">("dropoff");
   const [showPickupSuggestions, setShowPickupSuggestions] = useState(false);
@@ -186,7 +196,7 @@ export default function ScreenBooking() {
   const [fareReady, setFareReady] = useState(false);
   const [wsConnected, setWsConn]  = useState(true);
   const [drivers, setDrivers]     = useState<DriverState[]>(() => 
-    generate12DemoDrivers(randomStartLoc.lat, randomStartLoc.lng)
+    generate12DemoDrivers(myCoords?.lat ?? INITIAL_MAP_CENTER.lat, myCoords?.lng ?? INITIAL_MAP_CENTER.lng)
   );
   const [matchedDriver, setMatch] = useState<DriverState | null>(null);
   const [liveTripStatus, setLiveTripStatus] = useState<"IDLE" | "REQUESTED" | "ASSIGNED" | "EN_ROUTE" | "ARRIVED" | "IN_PROGRESS" | "COMPLETED">("IDLE");
@@ -196,58 +206,111 @@ export default function ScreenBooking() {
   const wsTickRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const dotRef    = useRef<ReturnType<typeof setInterval> | null>(null);
   const leafletMapRef = useRef<L.Map | null>(null);
+  const pickupInputRef = useRef<HTMLInputElement | null>(null);
   const initialLocSet = useRef(false);
-
-  /* Real GPS location with multi-tier fallback */
-  const { coords: myCoords, error: geoError, loading: geoLoading, refetch: refetchGps } = useGeolocation();
+  const userEditedPickupRef = useRef(false);
+  const lastGeoSourceRef = useRef<string | null>(null);
 
   const selected = RIDE_TYPES.find(r => r.key === rideType)!;
   const [estimatedFare, setEstimatedFare] = useState<number>(0);
   const [estimatedDistance, setEstimatedDistance] = useState<number>(0);
   const [estimatedDuration, setEstimatedDuration] = useState<number>(0);
   const [bookingError, setBookingError] = useState("");
+  const [recenterActive, setRecenterActive] = useState(false);
   const fare = estimatedFare || Math.round(selected.base + (estimatedDistance > 0 ? estimatedDistance : 0) * selected.perKm);
 
-  /* Shuffle to another random Sri Lankan city / location on demand */
-  const switchToRandomLocation = () => {
-    const loc = getRandomSriLankaLocation();
-    setPickup(loc.addr);
-    setPickupCoords({ lat: loc.lat, lng: loc.lng });
-    setDrivers(generate12DemoDrivers(loc.lat, loc.lng));
-    if (leafletMapRef.current) {
-      leafletMapRef.current.flyTo([loc.lat, loc.lng], 15, { animate: true, duration: 1.2 });
-    }
-    NotificationService.sendTripAlert("Location Switched 📍", `Centered map on ${loc.name}`);
-  };
+  const isMyLocPickup = !!(myCoords && pickup.trim().length > 0 && isNearCoords(myCoords, pickupCoords));
+  const isMyLocDropoff = !!(myCoords && dropoffCoords && isNearCoords(myCoords, dropoffCoords));
 
-  /* When live hardware GPS resolves, optionally update pickup and coordinates */
-  useEffect(() => {
-    if (!myCoords || myCoords.source !== "gps") return;
+  /* Manually set current GPS/network location as pickup anytime */
+  const useCurrentLocationAsPickup = useCallback(() => {
+    refetchGps();
+    if (!myCoords) return;
 
+    userEditedPickupRef.current = false;
     setPickupCoords({ lat: myCoords.lat, lng: myCoords.lng });
+    setPickup("Detecting current location…");
+    setShowPickupSuggestions(false);
+    setDrivers(generate12DemoDrivers(myCoords.lat, myCoords.lng));
+
     reverseGeocode(myCoords.lat, myCoords.lng).then(addr => {
       if (addr) setPickup(addr);
     });
 
-    if (!initialLocSet.current) {
-      initialLocSet.current = true;
-      const bLat = myCoords.lat;
-      const bLng = myCoords.lng;
-      if (leafletMapRef.current) {
-        leafletMapRef.current.flyTo([bLat, bLng], 15, { animate: true, duration: 1 });
-      }
-      setDrivers(generate12DemoDrivers(bLat, bLng));
+    if (dropoffCoords) {
+      const { distanceKm, durationMin } = calculateAccurateDistance(
+        myCoords.lat,
+        myCoords.lng,
+        dropoffCoords.lat,
+        dropoffCoords.lng
+      );
+      setEstimatedDistance(distanceKm);
+      setEstimatedDuration(durationMin);
+      setFareReady(true);
     }
+
+    if (leafletMapRef.current) {
+      leafletMapRef.current.flyTo([myCoords.lat, myCoords.lng], 15, { animate: true, duration: 1 });
+    }
+  }, [myCoords, dropoffCoords, refetchGps]);
+
+  /* Automatically select initial pickup location from geolocation (GPS, WiFi, or IP) */
+  useEffect(() => {
+    if (!myCoords || userEditedPickupRef.current) return;
+
+    let cancelled = false;
+    const { lat, lng, source = "default" } = myCoords;
+
+    // If all real geolocation tiers failed, don't force a fake default pickup address
+    if (source === "default") {
+      setPickup(prev => (prev === "Detecting current location…" ? "" : prev));
+      return;
+    }
+
+    setPickupCoords({ lat, lng });
+    reverseGeocode(lat, lng).then(addr => {
+      if (!cancelled && !userEditedPickupRef.current && addr) {
+        setPickup(addr);
+      }
+    });
+
+    const upgradedFromFallback =
+      lastGeoSourceRef.current === "default" || lastGeoSourceRef.current === "ip";
+
+    if (!initialLocSet.current || (upgradedFromFallback && (source === "gps" || source === "wifi"))) {
+      initialLocSet.current = true;
+      if (leafletMapRef.current) {
+        leafletMapRef.current.flyTo([lat, lng], 15, { animate: true, duration: 1 });
+      }
+      setDrivers(generate12DemoDrivers(lat, lng));
+    }
+    lastGeoSourceRef.current = source;
+
+    return () => {
+      cancelled = true;
+    };
   }, [myCoords]);
 
-  /* Debounced place search */
+  /* Debounced place search (instant local SL_PLACES + SAVED_PLACES + Nominatim) */
   useEffect(() => {
+    const q = pickup.trim().toLowerCase();
+    if (q.length < 2 || !showPickupSuggestions) {
+      if (q.length < 2) setPickupSuggList([]);
+      return;
+    }
+    const localMatches = [...SAVED_PLACES, ...SL_PLACES].filter(
+      p => p.label.toLowerCase().includes(q) || p.addr.toLowerCase().includes(q)
+    );
+    setPickupSuggList(localMatches.slice(0, 5));
+
+    if (q.length < 3) return;
     const delay = setTimeout(async () => {
-      if (pickup.trim().length >= 3 && showPickupSuggestions) {
-        const res = await searchPlaces(pickup);
-        setPickupSuggList(res);
-      }
-    }, 400);
+      const remote = await searchPlaces(pickup);
+      const merged = [...localMatches, ...remote].filter(
+        (item, idx, arr) => arr.findIndex(x => x.label === item.label && x.addr === item.addr) === idx
+      );
+      setPickupSuggList(merged.slice(0, 6));
+    }, 350);
     return () => clearTimeout(delay);
   }, [pickup, showPickupSuggestions]);
 
@@ -262,18 +325,29 @@ export default function ScreenBooking() {
   }, [dropoff, showDropoffSuggestions]);
 
 
-  /* Recenter map to real GPS on 🎯 button press */
+  /* Recenter map to real GPS on 🎯 button press and show visual status */
   const recenterToMyLocation = useCallback(() => {
+    refetchGps();
     if (leafletMapRef.current && myCoords) {
       leafletMapRef.current.flyTo([myCoords.lat, myCoords.lng], 16, { animate: true, duration: 1 });
+      if (step === "idle") {
+        userEditedPickupRef.current = false;
+        setPickupCoords({ lat: myCoords.lat, lng: myCoords.lng });
+        reverseGeocode(myCoords.lat, myCoords.lng).then(addr => {
+          if (addr) setPickup(addr);
+        });
+      }
+      setRecenterActive(true);
+      setTimeout(() => setRecenterActive(false), 4500);
     } else if (leafletMapRef.current && pickupCoords) {
       leafletMapRef.current.flyTo([pickupCoords.lat, pickupCoords.lng], 15, { animate: true, duration: 1 });
     }
-  }, [myCoords, pickupCoords]);
+  }, [myCoords, pickupCoords, refetchGps, step]);
 
   /* Handle clicking on map to pick location with instant accurate road calculations */
   const handleMapClick = async ({ lat, lng }: { lat: number; lng: number }) => {
     if (mapTargetMode === "pickup") {
+      userEditedPickupRef.current = true;
       setPickupCoords({ lat, lng });
       setPickup(`Near (${lat.toFixed(4)}, ${lng.toFixed(4)}) — Resolving…`);
       setMapTargetMode("dropoff");
@@ -328,10 +402,12 @@ export default function ScreenBooking() {
 
   /* Handle map drag end to update pickup/dropoff in real-time */
   const handleMapMoveEnd = async ({ lat, lng }: { lat: number; lng: number }) => {
-    // Only auto-update if we're actually picking a location
-    if (step !== "idle" && step !== "selecting") return;
+    // Allow map drag picking during idle, selecting, or confirm (when explicitly targeting pickup)
+    if (step === "searching" || step === "matched") return;
+    if (step === "confirm" && mapTargetMode !== "pickup") return;
     
     if (mapTargetMode === "pickup") {
+      userEditedPickupRef.current = true;
       setPickupCoords({ lat, lng });
       setPickup(`Resolving...`);
       const addr = await reverseGeocode(lat, lng);
@@ -614,13 +690,39 @@ export default function ScreenBooking() {
     }
   }
 
-  const selectPickupPlace = (p: typeof SL_PLACES[0]) => {
+  const selectPickupPlace = (p: { label: string; addr: string; lat: number; lng: number }) => {
+    userEditedPickupRef.current = true;
     const formatted = p.addr.toLowerCase().includes(p.label.toLowerCase()) ? p.addr : `${p.label}, ${p.addr}`;
     setPickup(formatted);
     setPickupCoords({ lat: p.lat, lng: p.lng });
     setShowPickupSuggestions(false);
+    setDrivers(generate12DemoDrivers(p.lat, p.lng));
+    if (dropoffCoords) {
+      const { distanceKm, durationMin } = calculateAccurateDistance(p.lat, p.lng, dropoffCoords.lat, dropoffCoords.lng);
+      setEstimatedDistance(distanceKm);
+      setEstimatedDuration(durationMin);
+      setFareReady(true);
+    }
     if (leafletMapRef.current) {
       leafletMapRef.current.flyTo([p.lat, p.lng], 15, { animate: true, duration: 1 });
+    }
+  };
+
+  const handlePickupSearchSubmit = async () => {
+    const q = pickup.trim();
+    if (!q) return;
+    if (pickupSuggList.length > 0) {
+      selectPickupPlace(pickupSuggList[0]);
+      return;
+    }
+    const localCoord = resolvePlaceCoords(q);
+    if (localCoord) {
+      selectPickupPlace({ label: q, addr: q, lat: localCoord.lat, lng: localCoord.lng });
+      return;
+    }
+    const remote = await searchPlaces(q);
+    if (remote.length > 0) {
+      selectPickupPlace(remote[0]);
     }
   };
 
@@ -793,20 +895,62 @@ export default function ScreenBooking() {
                 {/* Pickup Input */}
                 <div className="relative">
                   <input
+                    ref={pickupInputRef}
                     value={pickup}
                     onChange={e => {
+                      userEditedPickupRef.current = true;
                       setPickup(e.target.value);
                       setShowPickupSuggestions(true);
                     }}
+                    onKeyDown={e => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        handlePickupSearchSubmit();
+                      }
+                    }}
                     onFocus={() => setShowPickupSuggestions(true)}
                     onBlur={() => setTimeout(() => setShowPickupSuggestions(false), 300)}
-                    placeholder="Pickup location"
-                    className="w-full pl-3.5 pr-20 py-2.5 bg-slate-800/90 border border-slate-700 rounded-xl text-xs font-semibold text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 transition-colors"
+                    placeholder="Enter pickup location or Pick on Map"
+                    className={`w-full pl-3.5 pr-36 py-2.5 bg-slate-800/90 border rounded-xl text-xs font-semibold text-white placeholder-slate-500 focus:outline-none transition-colors ${
+                      mapTargetMode === "pickup"
+                        ? "border-emerald-500 ring-1 ring-emerald-500/40"
+                        : "border-slate-700 focus:border-emerald-500"
+                    }`}
                   />
                   <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                    {pickup && (
+                      <button
+                        type="button"
+                        onMouseDown={e => e.preventDefault()}
+                        onClick={() => {
+                          userEditedPickupRef.current = true;
+                          setPickup("");
+                          setPickupSuggList([]);
+                          setShowPickupSuggestions(true);
+                          pickupInputRef.current?.focus();
+                        }}
+                        title="Clear pickup location"
+                        className="text-slate-400 hover:text-white text-sm px-1 py-0.5"
+                      >
+                        ✕
+                      </button>
+                    )}
                     <button
+                      type="button"
+                      onClick={useCurrentLocationAsPickup}
+                      title="Use my current location as pickup"
+                      className={`text-[10px] px-1.5 py-0.5 rounded font-bold transition-all ${
+                        isMyLocPickup
+                          ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/50"
+                          : "bg-slate-700/80 text-emerald-400 hover:bg-slate-600"
+                      }`}
+                    >
+                      📍
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => setMapTargetMode("pickup")}
-                      title="Click map to pick location"
+                      title="Click or drag map to pick pickup location"
                       className={`text-[10px] px-2 py-0.5 rounded font-mono font-bold transition-all ${
                         mapTargetMode === "pickup"
                           ? "bg-emerald-500 text-slate-950 shadow"
@@ -825,8 +969,20 @@ export default function ScreenBooking() {
                         const matches = pickupSuggList;
                         if (matches.length === 0) {
                           return (
-                            <div className="px-3 py-2.5 text-center text-slate-400 text-xs">
-                              {pickup.length < 3 ? "Keep typing to search..." : "No matching Sri Lankan places found"}
+                            <div className="px-3 py-2.5 text-center text-slate-400 text-xs space-y-1.5">
+                              <p>{pickup.trim().length < 2 ? "Keep typing to search..." : "No instant match — press Enter to search"}</p>
+                              {pickup.trim().length >= 2 && (
+                                <button
+                                  type="button"
+                                  onMouseDown={e => {
+                                    e.preventDefault();
+                                    handlePickupSearchSubmit();
+                                  }}
+                                  className="px-3 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/30 font-bold text-[11px]"
+                                >
+                                  Search "{pickup.trim()}"
+                                </button>
+                              )}
                             </div>
                           );
                         }
@@ -836,9 +992,8 @@ export default function ScreenBooking() {
                             className="px-3.5 py-2.5 hover:bg-slate-800/90 active:bg-emerald-600/30 cursor-pointer text-xs transition-colors flex items-center gap-2.5"
                             onMouseDown={e => {
                               e.preventDefault();
-                              selectPickupPlace(p as any);
+                              selectPickupPlace(p);
                             }}
-                            onClick={() => selectPickupPlace(p as any)}
                           >
                             <span className="text-base flex-none">🟢</span>
                             <div className="min-w-0 flex-1">
@@ -1288,15 +1443,6 @@ export default function ScreenBooking() {
             </span>
           </div>
 
-          <button
-            onClick={switchToRandomLocation}
-            title="Shuffle to another random Sri Lankan city / location"
-            className="bg-[#091426]/90 hover:bg-slate-800 text-amber-300 hover:text-amber-200 backdrop-blur-md px-3.5 py-1.5 rounded-full border border-amber-500/40 shadow-lg text-[11px] font-bold flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer"
-          >
-            <span>🎲</span>
-            <span>Random SL Location</span>
-          </button>
-
           <div className="hidden sm:flex bg-[#091426]/90 backdrop-blur-md px-3 py-1.5 rounded-full border border-slate-700/80 shadow-lg text-[11px] font-mono text-slate-300 items-center gap-1.5">
             <span>📍 Map target:</span>
             <span className={`font-bold uppercase ${mapTargetMode === "pickup" ? "text-emerald-400" : "text-blue-400"}`}>
@@ -1341,12 +1487,53 @@ export default function ScreenBooking() {
           </button>
         </div>
 
-        {/* BOTTOM RIGHT: High-Visibility Re-Center "Locate Me" Button (Stacked cleanly above Fast Switcher) */}
+        {/* BOTTOM RIGHT: High-Visibility Re-Center "Locate Me" Button + Visual Pickup/Dropoff Status */}
         <div className="absolute bottom-20 right-6 z-[900] flex flex-col items-end gap-2">
+          {myCoords && (
+            <div
+              className={`backdrop-blur-md px-3 py-1.5 rounded-xl border shadow-xl text-[11px] font-bold flex items-center gap-2 transition-all ${
+                recenterActive ? "scale-105 ring-2 ring-blue-400/60" : ""
+              } ${
+                isMyLocPickup
+                  ? "bg-emerald-950/90 border-emerald-500/60 text-emerald-200"
+                  : isMyLocDropoff
+                  ? "bg-blue-950/90 border-blue-500/60 text-blue-200"
+                  : "bg-[#091426]/90 border-slate-700/80 text-slate-300"
+              }`}
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  isMyLocPickup
+                    ? "bg-emerald-400"
+                    : isMyLocDropoff
+                    ? "bg-blue-400"
+                    : "bg-slate-400"
+                }`}
+              />
+              <span>
+                {isMyLocPickup
+                  ? "Your location is Pickup"
+                  : isMyLocDropoff
+                  ? "Your location is Dropoff"
+                  : "Your location (Not Pickup/Dropoff)"}
+              </span>
+              {!isMyLocPickup && (
+                <button
+                  type="button"
+                  onClick={useCurrentLocationAsPickup}
+                  className="underline text-emerald-400 hover:text-emerald-300 ml-1"
+                >
+                  Set Pickup
+                </button>
+              )}
+            </div>
+          )}
           <button
             onClick={recenterToMyLocation}
             title="Center map on my location"
-            className="group flex items-center gap-2.5 px-4 py-2.5 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-black text-xs shadow-2xl border border-blue-400/50 active:scale-95 transition-all"
+            className={`group flex items-center gap-2.5 px-4 py-2.5 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-black text-xs shadow-2xl border active:scale-95 transition-all ${
+              recenterActive ? "border-white ring-2 ring-blue-400/70" : "border-blue-400/50"
+            }`}
           >
             <span className="text-base group-hover:scale-110 transition-transform">🎯</span>
             <span className="hidden sm:inline">Recenter on Me</span>

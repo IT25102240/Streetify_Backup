@@ -45,6 +45,17 @@ public interface TripDAO extends JpaRepository<Trip, Long> {
     Optional<Trip> findActiveTrip_ByDriverId(@Param("driverId") Long driverId);
 
     /**
+     * Find all trips for a specific driver, ordered newest first.
+     * Used for GET /api/rides/driver/history and admin driver trip history.
+     */
+    List<Trip> findByDriverIdOrderByCreatedAtDesc(Long driverId);
+
+    /**
+     * Find all trips across all drivers, ordered newest first.
+     */
+    List<Trip> findAllByOrderByCreatedAtDesc();
+
+    /**
      * Find trips for a driver with a specific status, ordered newest first.
      * Used for driver history (COMPLETED trips).
      */

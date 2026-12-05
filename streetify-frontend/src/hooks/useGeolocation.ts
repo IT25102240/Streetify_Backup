@@ -25,18 +25,17 @@ export interface UseGeolocationResult {
   refetch: () => void;
 }
 
-const DEFAULT_LAT = 7.2847; // Deiyannewela Lane, William Gopallawa Mawatha, Kandy
-const DEFAULT_LNG = 80.6275;
+const FALLBACK_CENTER_LAT = 6.9271; // Colombo center (only used if all geolocation tiers fail)
+const FALLBACK_CENTER_LNG = 79.8612;
 
 export function useGeolocation(): UseGeolocationResult {
   const [coords, setCoords] = useState<GeoCoords | null>(() => {
     const savedLat = parseFloat(localStorage.getItem("last_lat") || "");
     const savedLng = parseFloat(localStorage.getItem("last_lng") || "");
-    // If previous saved coords are not the stale Colombo fallback (6.9271)
-    if (!isNaN(savedLat) && !isNaN(savedLng) && Math.abs(savedLat - 6.9271) > 0.05) {
-      return { lat: savedLat, lng: savedLng, accuracy: 25, source: "default" };
+    if (!isNaN(savedLat) && !isNaN(savedLng)) {
+      return { lat: savedLat, lng: savedLng, accuracy: 50, source: "ip" };
     }
-    return { lat: DEFAULT_LAT, lng: DEFAULT_LNG, accuracy: 25, source: "default" };
+    return null;
   });
   const [error, setError]   = useState<string | null>(null);
   
@@ -60,14 +59,9 @@ export function useGeolocation(): UseGeolocationResult {
       if (data.success && typeof data.latitude === "number" && typeof data.longitude === "number") {
         if (!hasResolvedRef.current) {
           hasResolvedRef.current = true;
-          // Sri Lankan ISPs often route IP traffic through Colombo gateway (~6.92...).
-          // If the user's location is Kandy, do not overwrite it with Colombo IP gateway.
-          const isColomboGateway = Math.abs(data.latitude - 6.9271) < 0.1;
-          const latToUse = isColomboGateway ? DEFAULT_LAT : data.latitude;
-          const lngToUse = isColomboGateway ? DEFAULT_LNG : data.longitude;
           saveCoords({
-            lat: latToUse,
-            lng: lngToUse,
+            lat: data.latitude,
+            lng: data.longitude,
             accuracy: 1500,
             source: "ip",
           });
@@ -82,10 +76,10 @@ export function useGeolocation(): UseGeolocationResult {
 
     if (!hasResolvedRef.current) {
       hasResolvedRef.current = true;
-      saveCoords({
-        lat: DEFAULT_LAT,
-        lng: DEFAULT_LNG,
-        accuracy: 100,
+      setCoords(prev => prev ?? {
+        lat: FALLBACK_CENTER_LAT,
+        lng: FALLBACK_CENTER_LNG,
+        accuracy: 5000,
         source: "default",
       });
       setLoad(false);

@@ -56,6 +56,15 @@ const VEHICLE_TYPES = [
   { k: "moto",  label: "Motorcycle", icon: "🏍️" },
 ];
 
+function formatSlPhoneInput(raw: string): string {
+  let cleaned = raw.replace(/[^\d+]/g, "");
+  if (!cleaned.startsWith("+94")) {
+    cleaned = "+94" + cleaned.replace(/^\+?94?/, "");
+  }
+  const digits = cleaned.slice(3).replace(/\D/g, "").slice(0, 9);
+  return "+94" + digits;
+}
+
 export default function ScreenProfile() {
   const [tab, setTab] = useState<Tab>("profile");
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -77,7 +86,9 @@ export default function ScreenProfile() {
   const [licenseNumber, setLicenseNumber] = useState(tabStorage.getItem("driver_license") || "B1234567");
   const [nicNumber, setNicNumber]       = useState(tabStorage.getItem("driver_nic") || "199512345678");
   const [verificationStatus, setVerificationStatus] = useState(tabStorage.getItem("driver_verified") || "APPROVED");
-  const [emergencyContact, setEmergencyContact]     = useState(tabStorage.getItem("emergency_contact") || "+94 77 123 4567");
+  const [emergencyContact, setEmergencyContact]     = useState(() =>
+    formatSlPhoneInput(tabStorage.getItem("emergency_contact") || "+94771234567")
+  );
 
   /* Password change */
   const [curPw,  setCur]    = useState("");
@@ -151,6 +162,10 @@ export default function ScreenProfile() {
     const isValidPhone = /^\+94\d{9}$/.test(phoneClean) || /^0\d{9}$/.test(phoneClean);
     if (!isValidPhone) {
       showToast('Phone must be +94 followed by 9 digits (e.g. +94771234567).', 'error');
+      return;
+    }
+    if (role === "passenger" && !/^\+94\d{9}$/.test(emergencyContact)) {
+      showToast("Emergency contact must be +94 followed by 9 digits (e.g. +94771234567).", "error");
       return;
     }
     setSaving(true);
@@ -369,15 +384,7 @@ export default function ScreenProfile() {
                 <Field
                   label="Phone Number"
                   value={phone}
-                  onChange={e => {
-                    let cleaned = e.target.value.replace(/[^\d+]/g, '');
-                    if (!cleaned.startsWith('+94')) {
-                      cleaned = '+94' + cleaned.replace(/^\+94/, '');
-                    }
-                    const prefix = '+94';
-                    const digits = cleaned.slice(prefix.length).replace(/\D/g, '').slice(0, 9);
-                    setPhone(prefix + digits);
-                  }}
+                  onChange={e => setPhone(formatSlPhoneInput(e.target.value))}
                   placeholder="+94771234567"
                   type="tel"
                 />
@@ -391,11 +398,17 @@ export default function ScreenProfile() {
                 {/* Passenger-specific Emergency Contact */}
                 {role === "passenger" && (
                   <Field
-                    label="Emergency Contact (Name & Phone)"
+                    label="Emergency Contact"
                     value={emergencyContact}
-                    onChange={e => setEmergencyContact(e.target.value)}
-                    placeholder="Parent / Spouse: +94 77 123 4567"
-                    hint="PickMe/Uber safety compliance contact for ride sharing."
+                    onChange={e => setEmergencyContact(formatSlPhoneInput(e.target.value))}
+                    placeholder="+94771234567"
+                    type="tel"
+                    error={
+                      emergencyContact.length > 0 && !/^\+94\d{9}$/.test(emergencyContact)
+                        ? "Must be +94 followed by 9 digits."
+                        : undefined
+                    }
+                    hint="PickMe/Uber safety compliance contact (+94 and 9 digits only)."
                   />
                 )}
 

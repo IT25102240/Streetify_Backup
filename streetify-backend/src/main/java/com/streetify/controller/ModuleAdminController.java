@@ -847,22 +847,64 @@ public class ModuleAdminController {
     //  🚗 DRIVER TRIP MANAGEMENT & VERIFICATION
     // ═══════════════════════════════════════════════════════════════════════════
 
+    private void requireDriverAdminOrSuperAdmin() {
+        String email = SecurityContextHolder.getContext().getAuthentication().getName();
+        User admin = userDAO.findByEmail(email).orElse(null);
+        if (admin == null) {
+            throw new org.springframework.security.access.AccessDeniedException("Admin user not found");
+        }
+        String adminRole = admin.getAdminRole();
+        if (adminRole != null && !adminRole.equalsIgnoreCase("SUPER_ADMIN") && !adminRole.equalsIgnoreCase("DRIVER_MGMT")) {
+            throw new org.springframework.security.access.AccessDeniedException(
+                "Only SUPER_ADMIN and DRIVER_MGMT admins can access driver trip history"
+            );
+        }
+    }
+
     @GetMapping("/driver-trips")
-    public ResponseEntity<List<Map<String, Object>>> getAllDriverTrips() {
-        List<Map<String, Object>> result = tripDAO.findAll().stream().map(t -> {
-            Map<String, Object> map = new java.util.HashMap<>();
+    public ResponseEntity<List<Map<String, Object>>> getAllDriverTrips(
+            @RequestParam(required = false) Long driverId
+    ) {
+        requireDriverAdminOrSuperAdmin();
+        List<Trip> trips = (driverId != null)
+                ? tripDAO.findByDriverIdOrderByCreatedAtDesc(driverId)
+                : tripDAO.findAllByOrderByCreatedAtDesc();
+
+        List<Map<String, Object>> result = trips.stream().map(t -> {
+            Map<String, Object> map = new java.util.LinkedHashMap<>();
             map.put("id", t.getId());
             map.put("status", t.getStatus().name());
-            map.put("pickupAddress", t.getPickupAddress() != null ? t.getPickupAddress() : "Colombo Fort, Lotus Road");
-            map.put("dropoffAddress", t.getDropoffAddress() != null ? t.getDropoffAddress() : "Galle Face Green, Colombo");
+            map.put("pickupAddress", t.getPickupAddress() != null ? t.getPickupAddress() : "N/A");
+            map.put("dropoffAddress", t.getDropoffAddress() != null ? t.getDropoffAddress() : "N/A");
+            double fareVal = t.getTotalFare() != null ? t.getTotalFare() : 0.0;
+            double commission = t.getPlatformCommission() != null ? t.getPlatformCommission() : 0.0;
+            map.put("totalFare", fareVal);
+            map.put("platformCommission", commission);
+            map.put("driverEarnings", Math.max(0.0, fareVal - commission));
+            map.put("distanceKm", t.getDistanceKm() != null ? Math.round(t.getDistanceKm() * 10.0) / 10.0 : 0.0);
+            map.put("paymentMethod", t.getPaymentMethod() != null ? t.getPaymentMethod() : "CASH");
+            map.put("date", t.getCreatedAt() != null ? t.getCreatedAt().toLocalDate().toString() : "");
+            map.put("time", t.getCreatedAt() != null ? t.getCreatedAt().toLocalTime().toString().substring(0, 5) : "");
+            map.put("createdAt", t.getCreatedAt() != null ? t.getCreatedAt().toString() : "");
+            map.put("completedAt", t.getCompletedAt() != null ? t.getCompletedAt().toString() : "");
             if (t.getDriver() != null) {
                 map.put("driver", Map.of(
                     "id", t.getDriver().getId(),
                     "firstName", t.getDriver().getFirstName(),
-                    "lastName", t.getDriver().getLastName()
+                    "lastName", t.getDriver().getLastName(),
+                    "email", t.getDriver().getEmail() != null ? t.getDriver().getEmail() : ""
                 ));
             } else {
                 map.put("driver", null);
+            }
+            if (t.getPassenger() != null) {
+                map.put("passenger", Map.of(
+                    "id", t.getPassenger().getId(),
+                    "firstName", t.getPassenger().getFirstName(),
+                    "lastName", t.getPassenger().getLastName()
+                ));
+            } else {
+                map.put("passenger", null);
             }
             return map;
         }).toList();

@@ -268,26 +268,30 @@ public class DispatchService {
     }
 
     /**
-     * Get trip history for a driver (newest first).
+     * Get full trip history for a driver (newest first).
      * Used by GET /api/rides/driver/history.
      */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> getDriverHistory(Long driverId) {
-        List<Trip> trips = tripDAO.findByDriverIdAndStatus(driverId, TripStatus.COMPLETED);
+        List<Trip> trips = tripDAO.findByDriverIdOrderByCreatedAtDesc(driverId);
         return trips.stream().map(t -> {
             Map<String, Object> m = new java.util.LinkedHashMap<>();
             m.put("id", "TRIP-" + driverId + "-" + String.format("%03d", t.getId()));
+            m.put("tripId", t.getId());
             m.put("date", t.getCreatedAt() != null ? t.getCreatedAt().toLocalDate().toString() : "");
             m.put("time", t.getCreatedAt() != null ? t.getCreatedAt().toLocalTime().toString().substring(0,5) : "");
             m.put("from", t.getPickupAddress());
             m.put("to", t.getDropoffAddress());
             m.put("passenger", t.getPassenger() != null ? t.getPassenger().getFullName() : "Passenger");
-            m.put("fare", "LKR " + (t.getTotalFare() != null ? Math.round(t.getTotalFare()) : 0));
-            m.put("fareAmount", t.getTotalFare() != null ? t.getTotalFare() : 0.0);
+            double fareVal = t.getTotalFare() != null ? t.getTotalFare() : 0.0;
+            double commission = t.getPlatformCommission() != null ? t.getPlatformCommission() : 0.0;
+            m.put("fare", "LKR " + Math.round(fareVal));
+            m.put("fareAmount", fareVal);
             m.put("km", t.getDistanceKm() != null ? String.valueOf(Math.round(t.getDistanceKm() * 10.0) / 10.0) : "0");
             m.put("status", t.getStatus() != null ? t.getStatus().name().toLowerCase() : "unknown");
-            double commission = t.getPlatformCommission() != null ? t.getPlatformCommission() : 0.0;
             m.put("commission", "LKR " + Math.round(commission));
+            m.put("netEarnings", Math.max(0.0, fareVal - commission));
+            m.put("method", t.getPaymentMethod() != null ? t.getPaymentMethod().toLowerCase() : "cash");
             return m;
         }).toList();
     }

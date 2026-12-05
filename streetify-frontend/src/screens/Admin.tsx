@@ -1800,17 +1800,24 @@ function DriverTripsPanel() {
   const [trips, setTrips] = useState<any[]>([]);
   const [drivers, setDrivers] = useState<any[]>([]);
   const [selectedDriver, setSelectedDriver] = useState<any>(null);
+  const [filterDriverId, setFilterDriverId] = useState<string>("ALL");
+  const [filterStatus, setFilterStatus] = useState<string>("ALL");
+  const [searchQuery, setSearchQuery] = useState<string>("");
 
-  const fetchTrips = async () => {
+  const fetchTrips = async (driverIdParam?: string) => {
     try {
-      const data = await apiClient<any[]>('/module-admin/driver-trips');
+      const targetId = driverIdParam ?? filterDriverId;
+      const url = targetId && targetId !== "ALL"
+        ? `/module-admin/driver-trips?driverId=${encodeURIComponent(targetId)}`
+        : '/module-admin/driver-trips';
+      const data = await apiClient<any[]>(url);
       setTrips(data || []);
     } catch (e) { console.error(e); }
   };
 
   useEffect(() => { 
     apiClient<any[]>('/module-admin/drivers').then(data => setDrivers(data || [])).catch(console.error);
-    fetchTrips(); 
+    fetchTrips("ALL"); 
     const unsub = tripSyncService.subscribeAll(() => {
       fetchTrips();
     });
@@ -1874,33 +1881,111 @@ function DriverTripsPanel() {
     } catch (e) { showToast("Error: " + e, "error"); }
   };
 
+  const filteredTrips = trips.filter(t => {
+    if (filterStatus !== "ALL" && String(t.status || "").toUpperCase() !== filterStatus) return false;
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    const driverName = t.driver ? `${t.driver.firstName} ${t.driver.lastName}`.toLowerCase() : "";
+    const passengerName = t.passenger ? `${t.passenger.firstName} ${t.passenger.lastName}`.toLowerCase() : "";
+    return (
+      String(t.id).includes(q) ||
+      driverName.includes(q) ||
+      passengerName.includes(q) ||
+      (t.pickupAddress || "").toLowerCase().includes(q) ||
+      (t.dropoffAddress || "").toLowerCase().includes(q)
+    );
+  });
+
+  const completedCount = filteredTrips.filter(t => t.status === "COMPLETED").length;
+  const cancelledCount = filteredTrips.filter(t => t.status === "CANCELLED").length;
+  const totalFareSum = filteredTrips
+    .filter(t => t.status === "COMPLETED")
+    .reduce((sum, t) => sum + (Number(t.totalFare) || 0), 0);
+
   return (
     <>
     <Card>
-      <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-        <p className="font-extrabold text-slate-100">Driver Trip Management</p>
-        <Btn size="sm" onClick={handleAdd}>+ Add Trip</Btn>
+      <div className="px-5 py-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <p className="font-extrabold text-slate-100">All Drivers Trip History & Management</p>
+          <p className="text-xs text-slate-400">
+            Database records: {filteredTrips.length} trips · {completedCount} completed · {cancelledCount} cancelled · LKR {Math.round(totalFareSum).toLocaleString()} total fare
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={filterDriverId}
+            onChange={e => {
+              const val = e.target.value;
+              setFilterDriverId(val);
+              fetchTrips(val);
+            }}
+            className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
+          >
+            <option value="ALL">All Drivers</option>
+            {drivers.map((d: any) => (
+              <option key={d.id} value={String(d.id)}>
+                {d.firstName} {d.lastName} (ID: {d.id})
+              </option>
+            ))}
+          </select>
+          <select
+            value={filterStatus}
+            onChange={e => setFilterStatus(e.target.value)}
+            className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
+          >
+            <option value="ALL">All Statuses</option>
+            <option value="COMPLETED">Completed</option>
+            <option value="CANCELLED">Cancelled</option>
+            <option value="IN_PROGRESS">In Progress</option>
+            <option value="ACCEPTED">Accepted</option>
+            <option value="REQUESTED">Requested</option>
+          </select>
+          <input
+            value={searchQuery}
+            onChange={e => setSearchQuery(e.target.value)}
+            placeholder="Search driver, passenger, route…"
+            className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+          />
+          <Btn size="sm" onClick={handleAdd}>+ Add Trip</Btn>
+        </div>
       </div>
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
             <tr className="bg-slate-950 border-b border-slate-800">
               <th className="px-4 py-3 text-left">Trip ID</th>
+              <th className="px-4 py-3 text-left">Date & Time</th>
               <th className="px-4 py-3 text-left">Driver</th>
-              <th className="px-4 py-3 text-left">Pickup Route</th>
-              <th className="px-4 py-3 text-left">Dropoff Route</th>
+              <th className="px-4 py-3 text-left">Passenger</th>
+              <th className="px-4 py-3 text-left">Route (Pickup → Dropoff)</th>
+              <th className="px-4 py-3 text-left">Fare / Comm.</th>
               <th className="px-4 py-3 text-left">Status</th>
               <th className="px-4 py-3 text-left">Actions</th>
             </tr>
           </thead>
           <tbody>
-            {trips.map(t => (
-              <tr key={t.id} className="border-b border-slate-100 hover:bg-slate-950 transition-colors">
-                <td className="px-4 py-3 font-mono">{t.id}</td>
-                <td className="px-4 py-3 font-bold">{t.driver ? `${t.driver.firstName} ${t.driver.lastName}` : "Unassigned"}</td>
-                <td className="px-4 py-3 text-slate-300">{t.pickupAddress && t.pickupAddress !== "N/A" ? t.pickupAddress : "Colombo Fort, Lotus Road"}</td>
-                <td className="px-4 py-3 text-slate-300">{t.dropoffAddress && t.dropoffAddress !== "N/A" ? t.dropoffAddress : "Galle Face Green, Colombo"}</td>
-                <td className="px-4 py-3"><Pill>{t.status}</Pill></td>
+            {filteredTrips.map(t => (
+              <tr key={t.id} className="border-b border-slate-800/70 hover:bg-slate-950 transition-colors">
+                <td className="px-4 py-3 font-mono">#{t.id}</td>
+                <td className="px-4 py-3 text-xs font-mono text-slate-400">
+                  {t.date ? `${t.date} ${t.time || ""}` : "—"}
+                </td>
+                <td className="px-4 py-3 font-bold text-slate-100">
+                  {t.driver ? `${t.driver.firstName} ${t.driver.lastName}` : "Unassigned"}
+                </td>
+                <td className="px-4 py-3 text-slate-300">
+                  {t.passenger ? `${t.passenger.firstName} ${t.passenger.lastName}` : "—"}
+                </td>
+                <td className="px-4 py-3 text-xs text-slate-300 max-w-xs">
+                  <div className="truncate">🟢 {t.pickupAddress && t.pickupAddress !== "N/A" ? t.pickupAddress : "Colombo Fort, Lotus Road"}</div>
+                  <div className="truncate text-slate-400">🔵 {t.dropoffAddress && t.dropoffAddress !== "N/A" ? t.dropoffAddress : "Galle Face Green, Colombo"}</div>
+                </td>
+                <td className="px-4 py-3 text-xs font-mono">
+                  <div className="text-emerald-400 font-bold">LKR {Math.round(Number(t.totalFare) || 0).toLocaleString()}</div>
+                  <div className="text-slate-500">{t.distanceKm ?? 0} km · Comm. LKR {Math.round(Number(t.platformCommission) || 0)}</div>
+                </td>
+                <td className="px-4 py-3"><Pill color={t.status === "COMPLETED" ? "green" : t.status === "CANCELLED" ? "red" : "blue"}>{t.status}</Pill></td>
                 <td className="px-4 py-3 flex gap-2">
                   <Btn size="xs" v="primary" onClick={() => handleManageTrip(t)}>Manage Trip</Btn>
                   <Btn size="xs" v="secondary" onClick={() => { if (t.driver) setSelectedDriver(t.driver); else showToast("No driver assigned to this trip.", "error"); }}>Dossier</Btn>
@@ -1908,7 +1993,7 @@ function DriverTripsPanel() {
                 </td>
               </tr>
             ))}
-            {trips.length === 0 && <tr><td colSpan={6} className="text-center p-4">No driver trips found</td></tr>}
+            {filteredTrips.length === 0 && <tr><td colSpan={8} className="text-center p-4 text-slate-400">No driver trips found</td></tr>}
           </tbody>
         </table>
       </div>
