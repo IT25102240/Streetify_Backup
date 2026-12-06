@@ -105,6 +105,7 @@ export default function ScreenDriver() {
   const [driverHistory, setDriverHistory] = useState<any[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historySearch, setHistorySearch] = useState("");
+  const [paidReceiptInfo, setPaidReceiptInfo] = useState<{ method: string; amount: number; txnId?: string } | null>(null);
 
   const fetchDriverHistory = async () => {
     setHistoryLoading(true);
@@ -182,14 +183,24 @@ export default function ScreenDriver() {
         setIncoming(false);
         setActiveTrip(null);
         setActiveTripDbId(null);
+        setPaidReceiptInfo(null);
         tabStorage.removeItem('driver_trip_id');
         setStateError("Passenger cancelled the booking request.");
       }
     });
 
+    const unsubPayment = tripSyncService.subscribe("PAYMENT_COMPLETED", (data: any) => {
+      setPaidReceiptInfo({
+        method: String(data?.paymentMethod || "CASH").toUpperCase(),
+        amount: Number(data?.amount) || 0,
+        txnId: data?.txnId,
+      });
+    });
+
     return () => {
       unsubRequest();
       unsubCancel();
+      unsubPayment();
     };
   }, [online]);
 
@@ -303,6 +314,7 @@ export default function ScreenDriver() {
 
   async function acceptTrip() {
     if (!activeTrip) return;
+    setPaidReceiptInfo(null);
     const rawTripId = (activeTripDbId || activeTrip.id).toString();
     const tripId = rawTripId.replace(/\D/g, "") || rawTripId;
 
@@ -976,21 +988,43 @@ export default function ScreenDriver() {
                 </p>
               </div>
 
-              {/* PAYMENT COLLECTION NOTICE (For Driver to speak/confirm with passenger) */}
-              <div className="bg-emerald-950/60 border border-emerald-500/40 rounded-2xl p-3.5 text-left">
-                <div className="flex items-center gap-2 mb-1.5">
-                  <span className="text-lg">💵</span>
-                  <span className="text-xs font-black text-emerald-300 uppercase tracking-wider font-mono">
-                    Payment Collection Instruction
-                  </span>
+              {/* REAL-TIME PASSENGER PAYMENT STATUS / RECEIPT */}
+              {paidReceiptInfo ? (
+                <div className="bg-emerald-500/15 border-2 border-emerald-400/70 rounded-2xl p-4 text-left space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-black text-emerald-300 uppercase tracking-wider font-mono">
+                      ✅ Passenger Payment Confirmed
+                    </span>
+                    <Pill color="green">PAID BY {paidReceiptInfo.method}</Pill>
+                  </div>
+                  <p className="text-sm font-black text-white font-mono">
+                    LKR {Math.round(paidReceiptInfo.amount || activeTrip.fareNum).toLocaleString()} · Paid via {paidReceiptInfo.method}
+                  </p>
+                  {paidReceiptInfo.txnId && (
+                    <p className="text-[11px] text-emerald-200/80 font-mono">
+                      Receipt Ref: {paidReceiptInfo.txnId}
+                    </p>
+                  )}
                 </div>
-                <p className="text-xs font-bold text-white leading-relaxed">
-                  • <span className="text-emerald-400 font-black">If Cash:</span> Collect exactly <span className="font-mono underline font-black text-emerald-300">{activeTrip.fare}</span> from passenger before departure.
-                </p>
-                <p className="text-[11px] text-slate-300 mt-1 leading-relaxed">
-                  • <span className="text-blue-300 font-bold">If Card / Wallet:</span> Auto-settled digitally. Advise passenger total charged is <span className="font-mono font-bold text-white">{activeTrip.fare}</span>.
-                </p>
-              </div>
+              ) : (
+                <div className="bg-emerald-950/60 border border-emerald-500/40 rounded-2xl p-3.5 text-left">
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <div className="flex items-center gap-2">
+                      <span className="text-lg">💵</span>
+                      <span className="text-xs font-black text-emerald-300 uppercase tracking-wider font-mono">
+                        Payment Collection Instruction
+                      </span>
+                    </div>
+                    <span className="text-[10px] font-mono text-amber-300 animate-pulse">Waiting for passenger…</span>
+                  </div>
+                  <p className="text-xs font-bold text-white leading-relaxed">
+                    • <span className="text-emerald-400 font-black">If Cash:</span> Collect exactly <span className="font-mono underline font-black text-emerald-300">{activeTrip.fare}</span> from passenger before departure.
+                  </p>
+                  <p className="text-[11px] text-slate-300 mt-1 leading-relaxed">
+                    • <span className="text-blue-300 font-bold">If Card / Wallet:</span> Auto-settled digitally. Advise passenger total charged is <span className="font-mono font-bold text-white">{activeTrip.fare}</span>.
+                  </p>
+                </div>
+              )}
 
               {/* DETAILED COST & FUEL/FARE BREAKDOWN */}
               <div className="bg-slate-800/70 rounded-2xl p-3.5 text-xs font-mono text-left space-y-2 border border-slate-700">
@@ -1029,7 +1063,7 @@ export default function ScreenDriver() {
               {/* ACTION BUTTONS: Next Trip / View History / Go Offline */}
               <div className="space-y-2 pt-1">
                 <div className="grid grid-cols-2 gap-2.5">
-                  <Btn v="primary" size="lg" full onClick={() => { setState("idle"); setActiveTrip(null); setActiveTripDbId(null); }}>
+                  <Btn v="primary" size="lg" full onClick={() => { setState("idle"); setActiveTrip(null); setActiveTripDbId(null); setPaidReceiptInfo(null); }}>
                     ▶ Accept Next Trip
                   </Btn>
                   <Btn v="secondary" size="lg" full onClick={() => {

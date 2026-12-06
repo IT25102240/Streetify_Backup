@@ -291,8 +291,7 @@ export default function App() {
         {/* ── Screen buttons grouped by role ── */}
         {(["passenger", "driver", "admin", "support"] as const).map((group, gi) => {
           if (!role) return null; // Hide all navigation when logged out
-          if (role !== "admin" && role !== group) return null;
-          if (group === "support" && role !== "admin" && adminRole !== "SUPER_ADMIN") return null;
+          if (role !== group) return null;
 
           const items = NAV.filter(n =>
             n.group === group || (role === "driver" && group === "driver" && (n.key === "home" || n.key === "history"))

@@ -215,11 +215,11 @@ export default function ScreenPayment() {
       setPs("success");
       fetchPastPayments();
 
-      // Broadcast PAYMENT_COMPLETED for live admin monitoring & cross-tab sync
+      // Broadcast PAYMENT_COMPLETED for live admin monitoring & cross-tab driver receipt sync
       tripSyncService.publishPaymentCompleted({
         tripId: currentTrip.tripId,
         amount: res?.grossAmount || totalAmount,
-        paymentMethod: method,
+        paymentMethod: method === "card" ? `card (${gatewayProvider.toUpperCase()})` : method,
         txnId: res?.transactionId || generatedRef,
       });
 
