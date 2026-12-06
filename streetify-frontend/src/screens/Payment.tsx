@@ -50,6 +50,9 @@ export default function ScreenPayment() {
   const [ps, setPs]         = useState<PayState>("idle");
   const [cardNum, setCard]  = useState("");
   const [expiry, setExpiry] = useState("");
+  const [cvv, setCvv]       = useState("");
+  const [cardName, setCardName] = useState("");
+  const [cardFormErr, setCardFormErr] = useState("");
   const [errorMsg, setError] = useState("");
   const [trip, setTrip] = useState<any>(DEFAULT_DEMO_TRIP);
   const [receipt, setReceipt] = useState<any>(null);
@@ -59,8 +62,27 @@ export default function ScreenPayment() {
   const [verifying3DS, setVerifying3DS] = useState(false);
   const [gatewayRef, setGatewayRef] = useState("");
   const [emailSent, setEmailSent] = useState(false);
+  const [pastPayments, setPastPayments] = useState<any[]>([]);
+  const [loadingPayments, setLoadingPayments] = useState(false);
+
+  const fetchPastPayments = async () => {
+    setLoadingPayments(true);
+    try {
+      const email = tabStorage.getItem("user_email") || "";
+      const url = email ? `/payments/my?passengerEmail=${encodeURIComponent(email)}` : "/payments/my";
+      const data = await apiClient<any[]>(url);
+      const demo = JSON.parse(tabStorage.getItem("demo_payments") || "[]");
+      setPastPayments([...(Array.isArray(data) ? data : []), ...demo]);
+    } catch {
+      const demo = JSON.parse(tabStorage.getItem("demo_payments") || "[]");
+      setPastPayments(demo);
+    } finally {
+      setLoadingPayments(false);
+    }
+  };
 
   useEffect(() => {
+    fetchPastPayments();
     const active = tabStorage.getItem("active_trip") || tabStorage.getItem("last_completed_trip");
     if (active) {
       try {
@@ -80,10 +102,28 @@ export default function ScreenPayment() {
   }, []);
 
   function fmtCard(v: string) { return v.replace(/\D/g,"").slice(0,16).replace(/(.{4})/g,"$1 ").trim(); }
-  function fmtExp(v: string)  { return v.replace(/\D/g,"").slice(0,4).replace(/(\d{2})(\d)/,"$1/$2"); }
+  function fmtExp(v: string) {
+    let d = v.replace(/\D/g, "").slice(0, 4);
+    if (d.length === 1 && Number(d) >= 2) {
+      d = "0" + d;
+    } else if (d.length >= 2) {
+      const mm = parseInt(d.slice(0, 2), 10);
+      if (mm === 0) {
+        d = "0";
+      } else if (mm > 12) {
+        d = d[0] === "1" ? "1" : "";
+      }
+    }
+    if (d.length <= 2) return d;
+    return `${d.slice(0, 2)}/${d.slice(2, 4)}`;
+  }
+  function fmtCvv(v: string) { return v.replace(/\D/g, "").slice(0, 3); }
+  function isValidExpiry(v: string) { return /^(0[1-9]|1[0-2])\/\d{2}$/.test(v); }
+  function isValidCvv(v: string) { return /^\d{3}$/.test(v); }
   function cardBrand(v: string) { return v.startsWith("4") ? "VISA" : v.startsWith("5") ? "MC" : v.startsWith("3") ? "AMEX" : ""; }
 
   async function handlePayClick() {
+    setCardFormErr("");
     if (ps === "declined") {
       setPs("idle");
       setError("");
@@ -94,6 +134,14 @@ export default function ScreenPayment() {
       if (cleanCard.startsWith("4111")) {
         setPs("declined");
         setError("Card declined by issuing bank (Simulation: card starting with 4111 was rejected by payment gateway).");
+        return;
+      }
+      if (!isValidExpiry(expiry)) {
+        setCardFormErr("Please enter a valid expiry date with month 01 to 12 (MM/YY).");
+        return;
+      }
+      if (!isValidCvv(cvv)) {
+        setCardFormErr("CVV must be exactly 3 digits.");
         return;
       }
       setShow3DSModal(true);
@@ -123,7 +171,9 @@ export default function ScreenPayment() {
 
       let res: any = null;
       try {
-        res = await apiClient<any>("/payments/process", {
+        const email = tabStorage.getItem("user_email") || "";
+        const processUrl = email ? `/payments/process?passengerEmail=${encodeURIComponent(email)}` : "/payments/process";
+        res = await apiClient<any>(processUrl, {
           method: "POST",
           body: JSON.stringify({
             tripId: numericTripId,
@@ -145,10 +195,25 @@ export default function ScreenPayment() {
           transactionId: generatedRef,
           paidAt: new Date().toISOString()
         };
+        const demoPayments = JSON.parse(tabStorage.getItem("demo_payments") || "[]");
+        demoPayments.unshift({
+          id: res.paymentId,
+          tripId: numericTripId,
+          amount: totalAmount,
+          method: method === "card" ? `${gatewayProvider.toUpperCase()}` : method.toUpperCase(),
+          status: "SUCCESS",
+          transactionId: generatedRef,
+          date: new Date().toISOString().slice(0, 10),
+          time: new Date().toTimeString().slice(0, 5),
+          from: currentTrip.pickup || "",
+          to: currentTrip.dropoff || "",
+        });
+        tabStorage.setItem("demo_payments", JSON.stringify(demoPayments.slice(0, 20)));
       }
       
       setReceipt(res);
       setPs("success");
+      fetchPastPayments();
 
       // Broadcast PAYMENT_COMPLETED for live admin monitoring & cross-tab sync
       tripSyncService.publishPaymentCompleted({
@@ -344,7 +409,7 @@ export default function ScreenPayment() {
               <div className="flex items-center gap-2 p-1.5 bg-slate-800 rounded-xl">
                 <button
                   type="button"
-                  onClick={() => { setGatewayProvider("payhere"); setPs("idle"); setError(""); }}
+                  onClick={() => { setGatewayProvider("payhere"); setPs("idle"); setError(""); setCardFormErr(""); }}
                   className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-extrabold transition-all flex items-center justify-center gap-1.5 ${
                     gatewayProvider === "payhere" ? "bg-navy border-eco/10 text-eco shadow-sm border border-slate-800" : "text-slate-500 hover:text-slate-100"
                   }`}
@@ -353,7 +418,7 @@ export default function ScreenPayment() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => { setGatewayProvider("stripe"); setPs("idle"); setError(""); }}
+                  onClick={() => { setGatewayProvider("stripe"); setPs("idle"); setError(""); setCardFormErr(""); }}
                   className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-extrabold transition-all flex items-center justify-center gap-1.5 ${
                     gatewayProvider === "stripe" ? "bg-navy border-eco/10 text-eco shadow-sm border border-slate-800" : "text-slate-500 hover:text-slate-100"
                   }`}
@@ -378,12 +443,44 @@ export default function ScreenPayment() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-sm font-bold text-slate-200 block mb-1.5">Expiry</label>
-                  <input className="w-full px-3 py-2.5 border border-slate-700 rounded-xl text-sm font-mono focus:outline-none focus:ring-2 focus:ring-eco"
-                    placeholder="MM / YY" value={expiry} onChange={e => setExpiry(fmtExp(e.target.value))} />
+                  <input
+                    className={`w-full px-3 py-2.5 border rounded-xl text-sm font-mono focus:outline-none focus:ring-2 ${
+                      expiry.length > 0 && !isValidExpiry(expiry)
+                        ? "border-red-500/70 focus:ring-red-500/40"
+                        : "border-slate-700 focus:ring-eco"
+                    }`}
+                    placeholder="MM/YY"
+                    maxLength={5}
+                    inputMode="numeric"
+                    value={expiry}
+                    onChange={e => { setExpiry(fmtExp(e.target.value)); setCardFormErr(""); }}
+                  />
+                  {expiry.length > 0 && !isValidExpiry(expiry) && (
+                    <p className="mt-1 text-xs text-red-400 font-semibold">⚠ Month 01–12 only (MM/YY)</p>
+                  )}
                 </div>
-                <Field label="CVV" type="password" placeholder="•••" />
+                <Field
+                  label="CVV"
+                  type="password"
+                  placeholder="•••"
+                  maxLength={3}
+                  inputMode="numeric"
+                  value={cvv}
+                  onChange={e => { setCvv(fmtCvv(e.target.value)); setCardFormErr(""); }}
+                  error={cvv.length > 0 && !isValidCvv(cvv) ? "CVV must be 3 digits." : undefined}
+                />
               </div>
-              <Field label="Cardholder Name" placeholder="K PERERA" />
+              <Field
+                label="Cardholder Name"
+                placeholder="K PERERA"
+                value={cardName}
+                onChange={e => setCardName(e.target.value)}
+              />
+              {cardFormErr && (
+                <p className="text-xs text-red-400 font-semibold bg-red-500/10 border border-red-500/30 rounded-xl px-3 py-2">
+                  ⚠ {cardFormErr}
+                </p>
+              )}
             </div>
           )}
 
@@ -467,6 +564,49 @@ export default function ScreenPayment() {
         <p className="text-center text-xs text-slate-400 pb-2">
           🔒 Payments secured by {gatewayProvider === "payhere" ? "PayHere Sri Lanka" : "Stripe"} · 3D-Secure 2.0 · TLS 1.3
         </p>
+
+        {/* ── Previous Payments History ── */}
+        <Card className="p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="font-extrabold text-slate-100 text-sm">Previous Payments</p>
+              <p className="text-xs text-slate-400">Your recorded payments to Streetify</p>
+            </div>
+            <button
+              type="button"
+              onClick={fetchPastPayments}
+              className="text-xs px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300 hover:text-white border border-slate-700 font-bold"
+            >
+              ↻ Refresh
+            </button>
+          </div>
+          {loadingPayments ? (
+            <p className="text-xs text-slate-400 py-3">Loading payment history…</p>
+          ) : pastPayments.length === 0 ? (
+            <p className="text-xs text-slate-400 py-3 text-center">No previous payments recorded yet.</p>
+          ) : (
+            <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+              {pastPayments.map((p: any, i: number) => (
+                <div key={p.transactionId || p.id || i} className="p-3 rounded-xl bg-slate-900/80 border border-slate-800 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-white truncate">
+                      {p.from && p.to ? `${p.from} → ${p.to}` : `Trip #${p.tripId || "—"}`}
+                    </p>
+                    <p className="text-[11px] text-slate-400 font-mono mt-0.5">
+                      {p.method} · {p.date} {p.time} · {p.transactionId}
+                    </p>
+                  </div>
+                  <div className="text-right flex-none">
+                    <p className="text-xs font-black font-mono text-emerald-400">
+                      LKR {Math.round(Number(p.amount) || 0).toLocaleString()}
+                    </p>
+                    <Pill color={p.status === "SUCCESS" ? "green" : "red"}>{p.status || "SUCCESS"}</Pill>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
 
         {/* ── 3D-Secure Bank Gateway Modal ── */}
         {show3DSModal && (

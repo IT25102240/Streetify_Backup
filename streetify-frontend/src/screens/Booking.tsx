@@ -670,6 +670,13 @@ export default function ScreenBooking() {
           const activeStr = tabStorage.getItem("active_trip");
           if (activeStr) {
             tabStorage.setItem("last_completed_trip", activeStr);
+            try {
+              const parsed = JSON.parse(activeStr);
+              const numericId = parseInt(String(parsed?.tripId || "").replace(/\D/g, ""), 10);
+              if (numericId > 0) {
+                apiClient(`/rides/${numericId}/complete-demo`, { method: "POST" }).catch(() => {});
+              }
+            } catch {}
           }
           setTimeout(() => {
             window.dispatchEvent(new CustomEvent("navigate", { detail: { screen: "payment" } }));
@@ -1245,7 +1252,9 @@ export default function ScreenBooking() {
                     };
 
                     try {
-                      const response: any = await apiClient('/rides/book', {
+                      const userEmail = tabStorage.getItem("user_email") || "";
+                      const bookUrl = userEmail ? `/rides/book?passengerEmail=${encodeURIComponent(userEmail)}` : "/rides/book";
+                      const response: any = await apiClient(bookUrl, {
                         method: 'POST',
                         body: JSON.stringify({
                           pickupAddress: pickup,

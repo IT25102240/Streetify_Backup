@@ -296,6 +296,18 @@ public class DispatchService {
         }).toList();
     }
 
+    @Transactional
+    public Trip completeDemoTrip(Long tripId) {
+        Trip trip = tripDAO.findById(tripId)
+                .orElseThrow(() -> new IllegalArgumentException("Trip not found with id: " + tripId));
+        if (trip.getStatus() != TripStatus.COMPLETED && trip.getStatus() != TripStatus.CANCELLED) {
+            trip.setStatus(TripStatus.COMPLETED);
+            trip.setCompletedAt(LocalDateTime.now());
+            tripDAO.save(trip);
+        }
+        return trip;
+    }
+
     /**
      * Cancel an active or requested trip (by passenger or driver).
      */

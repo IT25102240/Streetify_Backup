@@ -109,7 +109,9 @@ export default function ScreenDriver() {
   const fetchDriverHistory = async () => {
     setHistoryLoading(true);
     try {
-      const data = await apiClient<any[]>("/rides/driver/history");
+      const email = tabStorage.getItem("user_email") || "";
+      const url = email ? `/rides/driver/history?driverEmail=${encodeURIComponent(email)}` : "/rides/driver/history";
+      const data = await apiClient<any[]>(url);
       setDriverHistory(data || []);
     } catch (err) {
       console.error("Failed to fetch driver trip history:", err);
@@ -301,7 +303,8 @@ export default function ScreenDriver() {
 
   async function acceptTrip() {
     if (!activeTrip) return;
-    const tripId = (activeTripDbId || activeTrip.id.replace("TRIP-", "")).toString();
+    const rawTripId = (activeTripDbId || activeTrip.id).toString();
+    const tripId = rawTripId.replace(/\D/g, "") || rawTripId;
 
     // 1. Instantly broadcast RIDE_ACCEPTED to Passenger Tab 1
     tripSyncService.publishRideAccepted({
@@ -317,8 +320,10 @@ export default function ScreenDriver() {
     });
 
     try {
-      const res = await apiClient<any>(`/rides/accept/${tripId}`, { method: 'POST' });
-      const dbTripId = (res?.tripId || tripId).toString();
+      const driverEmail = tabStorage.getItem("user_email") || "";
+      const acceptUrl = driverEmail ? `/rides/accept/${tripId}?driverEmail=${encodeURIComponent(driverEmail)}` : `/rides/accept/${tripId}`;
+      const res = await apiClient<any>(acceptUrl, { method: 'POST' });
+      const dbTripId = String(res?.tripId || tripId).replace(/\D/g, "") || tripId;
       setActiveTripDbId(dbTripId);
       tabStorage.setItem('driver_trip_id', dbTripId);
       setIncoming(false);
@@ -358,13 +363,21 @@ export default function ScreenDriver() {
       );
     }
 
-    if (activeTripDbId && backendStatus) {
+    const numericTripId = Number(String(activeTripDbId || "").replace(/\D/g, ""));
+    if (numericTripId > 0 && backendStatus) {
       try {
-        await apiClient(`/trips/${activeTripDbId}/status`, {
+        const driverEmail = tabStorage.getItem("user_email") || "";
+        const statusUrl = driverEmail
+          ? `/trips/${numericTripId}/status?driverEmail=${encodeURIComponent(driverEmail)}`
+          : `/trips/${numericTripId}/status`;
+        await apiClient(statusUrl, {
           method: 'PUT',
-          body: JSON.stringify({ tripId: Number(activeTripDbId), status: backendStatus })
+          body: JSON.stringify({ tripId: numericTripId, status: backendStatus })
         });
         setStateError("");
+        if (nextState === "completed") {
+          fetchDriverHistory();
+        }
       } catch (err: any) {
         console.warn("Backend status update:", err);
       }

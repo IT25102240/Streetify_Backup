@@ -1,15 +1,19 @@
 package com.streetify.controller;
 
+import com.streetify.dao.UserDAO;
 import com.streetify.dto.FareEstimateDTO;
 import com.streetify.dto.TripRequestDTO;
 import com.streetify.dto.TripResponseDTO;
 import com.streetify.dto.AvailableTripDTO;
+import com.streetify.entity.User;
 import com.streetify.security.JwtUtil;
 import com.streetify.service.DispatchService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -34,10 +38,12 @@ public class TripController {
 
     private final DispatchService dispatchService;
     private final JwtUtil jwtUtil;
+    private final UserDAO userDAO;
 
-    public TripController(DispatchService dispatchService, JwtUtil jwtUtil) {
+    public TripController(DispatchService dispatchService, JwtUtil jwtUtil, UserDAO userDAO) {
         this.dispatchService = dispatchService;
         this.jwtUtil = jwtUtil;
+        this.userDAO = userDAO;
     }
 
     // ─── Fare Estimation ─────────────────────────────────────────────────────
@@ -75,9 +81,10 @@ public class TripController {
     @PreAuthorize("hasAnyRole('PASSENGER','ADMIN')")
     public ResponseEntity<TripResponseDTO> bookTrip(
             @Valid @RequestBody TripRequestDTO dto,
-            @RequestHeader("Authorization") String authorization
+            @RequestHeader("Authorization") String authorization,
+            @RequestParam(required = false) String passengerEmail
     ) {
-        Long passengerId = extractUserId(authorization);
+        Long passengerId = resolveTargetUserId(authorization, passengerEmail);
         TripResponseDTO response = dispatchService.bookTrip(passengerId, dto);
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
@@ -98,11 +105,22 @@ public class TripController {
     @PreAuthorize("hasAnyRole('DRIVER','ADMIN')")
     public ResponseEntity<TripResponseDTO> acceptTrip(
             @PathVariable Long tripId,
-            @RequestHeader("Authorization") String authorization
+            @RequestHeader("Authorization") String authorization,
+            @RequestParam(required = false) String driverEmail
     ) {
-        Long driverId = extractUserId(authorization);
+        Long driverId = resolveTargetUserId(authorization, driverEmail);
         TripResponseDTO response = dispatchService.acceptTrip(driverId, tripId);
         return ResponseEntity.ok(response);
+    }
+
+    @PostMapping("/{tripId}/complete-demo")
+    @PreAuthorize("hasAnyRole('PASSENGER','DRIVER','ADMIN')")
+    public ResponseEntity<Map<String, Object>> completeDemoTrip(@PathVariable Long tripId) {
+        Trip completed = dispatchService.completeDemoTrip(tripId);
+        return ResponseEntity.ok(Map.of(
+                "tripId", completed.getId(),
+                "status", completed.getStatus().name()
+        ));
     }
 
     // ─── Available Trips (Driver) ─────────────────────────────────────────────
@@ -135,9 +153,10 @@ public class TripController {
     @GetMapping("/history")
     @PreAuthorize("hasAnyRole('PASSENGER','ADMIN')")
     public ResponseEntity<List<java.util.Map<String, Object>>> getPassengerHistory(
-            @RequestHeader("Authorization") String authorization
+            @RequestHeader("Authorization") String authorization,
+            @RequestParam(required = false) String passengerEmail
     ) {
-        Long passengerId = extractUserId(authorization);
+        Long passengerId = resolveTargetUserId(authorization, passengerEmail);
         List<java.util.Map<String, Object>> history = dispatchService.getPassengerHistory(passengerId);
         return ResponseEntity.ok(history);
     }
@@ -148,16 +167,36 @@ public class TripController {
      * GET /api/rides/driver/history
      *
      * Returns the authenticated driver's trip history, newest first.
-     * Frontend: History.tsx (driver view).
+     * Frontend: History.tsx / Driver.tsx (driver view).
      */
     @GetMapping("/driver/history")
     @PreAuthorize("hasAnyRole('DRIVER','ADMIN')")
     public ResponseEntity<List<java.util.Map<String, Object>>> getDriverHistory(
-            @RequestHeader("Authorization") String authorization
+            @RequestHeader("Authorization") String authorization,
+            @RequestParam(required = false) String driverEmail
     ) {
-        Long driverId = extractUserId(authorization);
+        Long driverId = resolveTargetUserId(authorization, driverEmail);
         List<java.util.Map<String, Object>> history = dispatchService.getDriverHistory(driverId);
         return ResponseEntity.ok(history);
+    }
+
+    private Long resolveTargetUserId(String authorization, String targetEmail) {
+        Long userId = extractUserId(authorization);
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        boolean isAdmin = auth != null && auth.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
+        if (isAdmin && targetEmail != null && !targetEmail.isBlank()) {
+            User targetUser = userDAO.findByEmail(targetEmail.trim()).orElse(null);
+            if (targetUser != null) {
+                return targetUser.getId();
+            }
+        } else if (userId == null && auth != null) {
+            User currentUser = userDAO.findByEmail(auth.getName()).orElse(null);
+            if (currentUser != null) {
+                return currentUser.getId();
+            }
+        }
+        return userId;
     }
 
     // ─── Cancel Trip ──────────────────────────────────────────────────────────

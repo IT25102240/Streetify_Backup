@@ -5,6 +5,7 @@
 import { useState, useEffect } from "react";
 
 import ScreenLogin       from "./screens/Login";
+import ScreenHome        from "./screens/Home";
 import ScreenBooking     from "./screens/Booking";
 import ScreenDriver      from "./screens/Driver";
 import ScreenPayment     from "./screens/Payment";
@@ -20,10 +21,11 @@ import DemoSwitcher      from "./components/DemoSwitcher";
 
 import { tabStorage } from "./utils/storage";
 
-type Screen = "login" | "booking" | "driver" | "payment" | "review" | "admin" | "history" | "support" | "profile" | "kiosk";
+type Screen = "login" | "home" | "booking" | "driver" | "payment" | "review" | "admin" | "history" | "support" | "profile" | "kiosk";
 
 const NAV: { key: Screen; label: string; icon: string; group: "passenger" | "driver" | "admin" | "support" }[] = [
-  { key: "booking", label: "Home",              icon: "🏠", group: "passenger" },
+  { key: "home",    label: "Home",              icon: "🏠", group: "passenger" },
+  { key: "booking", label: "Book Ride",         icon: "🚕", group: "passenger" },
   { key: "payment", label: "Payment",           icon: "💳", group: "passenger" },
   { key: "review",  label: "Rate Trip",         icon: "⭐", group: "passenger" },
   { key: "history", label: "Trip History",      icon: "📋", group: "passenger" },
@@ -47,16 +49,16 @@ export default function App() {
       const urlScreen = params.get("screen") as Screen | null;
       if (urlScreen) return urlScreen;
       const urlRole = params.get("role")?.toLowerCase();
-      if (urlRole === "driver") return "driver";
+      if (urlRole === "driver") return "home";
       if (urlRole === "admin") return "admin";
-      if (urlRole === "passenger") return "booking";
+      if (urlRole === "passenger") return "home";
 
       const token = tabStorage.getItem("jwt_token");
       if (token) {
         const storedRole = tabStorage.getItem("user_role")?.toLowerCase();
-        if (storedRole === "driver") return "driver";
+        if (storedRole === "driver") return "home";
         if (storedRole === "admin") return "admin";
-        return "booking";
+        return "home";
       }
     } catch {}
     return "login";
@@ -97,7 +99,7 @@ export default function App() {
       e.preventDefault();
       e.stopPropagation();
     }
-    const homeTarget: Screen = role === "driver" ? "driver" : "booking";
+    const homeTarget: Screen = role === "admin" ? "admin" : "home";
     setScreen(homeTarget);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -141,7 +143,7 @@ export default function App() {
       if (urlScreen) {
         setScreenState(urlScreen);
       } else {
-        setScreenState(isDriver ? "driver" : isAdmin ? "admin" : "booking");
+        setScreenState(isAdmin ? "admin" : "home");
       }
 
       // Automatically obtain real JWT token from seeded credentials if backend is running
@@ -173,7 +175,7 @@ export default function App() {
       setUserName(newUserName);
       setAdminRole(newAdminRole);
       setHistory([]);
-      setScreen(userRole === "driver" ? "driver" : userRole === "admin" ? "admin" : "booking");
+      setScreen(userRole === "admin" ? "admin" : "home");
     };
     const handleAuthExpired = () => { 
       setRole(null); 
@@ -293,7 +295,7 @@ export default function App() {
           if (group === "support" && role !== "admin" && adminRole !== "SUPER_ADMIN") return null;
 
           const items = NAV.filter(n =>
-            n.group === group || (role === "driver" && group === "driver" && n.key === "history")
+            n.group === group || (role === "driver" && group === "driver" && (n.key === "home" || n.key === "history"))
           );
           return (
             <div
@@ -395,6 +397,7 @@ export default function App() {
       {/* ── Active Screen ── */}
       <main className="flex-1">
         {screen === "login"   && <ScreenLogin key="login" />}
+        {screen === "home"    && <ScreenHome key={`home-${role}-${userName}`} onNavigate={(s) => setScreen(s)} />}
         {screen === "booking" && <ScreenBooking key={`booking-${userName}`} />}
         {screen === "driver"  && <ScreenDriver key={`driver-${userName}`} />}
         {screen === "payment" && <ScreenPayment key={`payment-${userName}`} />}

@@ -1,8 +1,10 @@
 package com.streetify.controller;
 
+import com.streetify.dao.UserDAO;
 import com.streetify.dto.TelemetryDTO;
 import com.streetify.dto.TripStatusUpdateDTO;
 import com.streetify.entity.Trip;
+import com.streetify.entity.User;
 import com.streetify.security.JwtUtil;
 import com.streetify.service.TripTrackingService;
 import jakarta.validation.Valid;
@@ -10,6 +12,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.messaging.handler.annotation.MessageMapping;
 import org.springframework.messaging.handler.annotation.Payload;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.*;
 
@@ -37,10 +41,12 @@ public class TripTrackingController {
 
     private final TripTrackingService trackingService;
     private final JwtUtil jwtUtil;
+    private final UserDAO userDAO;
 
-    public TripTrackingController(TripTrackingService trackingService, JwtUtil jwtUtil) {
+    public TripTrackingController(TripTrackingService trackingService, JwtUtil jwtUtil, UserDAO userDAO) {
         this.trackingService = trackingService;
         this.jwtUtil = jwtUtil;
+        this.userDAO = userDAO;
     }
 
     // ─── REST: Status Transition ──────────────────────────────────────────────
@@ -63,10 +69,20 @@ public class TripTrackingController {
     public ResponseEntity<Map<String, Object>> updateTripStatus(
             @PathVariable Long id,
             @Valid @RequestBody TripStatusUpdateDTO dto,
-            @RequestHeader("Authorization") String authorization
+            @RequestHeader("Authorization") String authorization,
+            @RequestParam(required = false) String driverEmail
     ) {
         dto.setTripId(id); // ensure path var matches DTO
         Long driverId = extractUserId(authorization);
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        boolean isAdmin = auth != null && auth.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
+        if (isAdmin && driverEmail != null && !driverEmail.isBlank()) {
+            User targetDriver = userDAO.findByEmail(driverEmail.trim()).orElse(null);
+            if (targetDriver != null) {
+                driverId = targetDriver.getId();
+            }
+        }
         Trip updated = trackingService.updateTripStatus(driverId, dto);
 
         return ResponseEntity.ok(Map.of(

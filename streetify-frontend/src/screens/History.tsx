@@ -48,11 +48,14 @@ export default function ScreenHistory() {
     setLoading(true);
     setError("");
     try {
+      const email = tabStorage.getItem("user_email") || "";
       if (m === "driver") {
-        const data = await apiClient<any[]>("/rides/driver/history");
+        const url = email ? `/rides/driver/history?driverEmail=${encodeURIComponent(email)}` : "/rides/driver/history";
+        const data = await apiClient<any[]>(url);
         setDriverTrips(data || []);
       } else {
-        const data = await apiClient<any[]>("/rides/history");
+        const url = email ? `/rides/history?passengerEmail=${encodeURIComponent(email)}` : "/rides/history";
+        const data = await apiClient<any[]>(url);
         setPassengerTrips(data || []);
       }
     } catch (err: any) {
@@ -60,8 +63,9 @@ export default function ScreenHistory() {
       if (m === "driver") {
         setError("Could not load driver trip history from database.");
         setDriverTrips([]);
-      } else if (passengerTrips.length === 0) {
-        setPassengerTrips(PASSENGER_TRIPS);
+      } else {
+        setError("Could not load passenger trip history from database.");
+        setPassengerTrips([]);
       }
     } finally {
       setLoading(false);
@@ -86,11 +90,14 @@ export default function ScreenHistory() {
   const pTrips = passengerTrips.filter(t =>
     !search || (t.from || "").toLowerCase().includes(search.toLowerCase()) ||
     (t.to || "").toLowerCase().includes(search.toLowerCase()) ||
-    (t.driver || "").toLowerCase().includes(search.toLowerCase())
+    (t.driver || "").toLowerCase().includes(search.toLowerCase()) ||
+    (t.id || "").toLowerCase().includes(search.toLowerCase())
   );
   const dTrips = driverTrips.filter(t =>
     !search || (t.from || "").toLowerCase().includes(search.toLowerCase()) ||
-    (t.to || "").toLowerCase().includes(search.toLowerCase())
+    (t.to || "").toLowerCase().includes(search.toLowerCase()) ||
+    (t.passenger || "").toLowerCase().includes(search.toLowerCase()) ||
+    (t.id || "").toLowerCase().includes(search.toLowerCase())
   );
 
   const passengerTotal = passengerTrips
@@ -109,24 +116,21 @@ export default function ScreenHistory() {
         <div className="flex items-start justify-between flex-wrap gap-3">
           <div>
             <h1 className="text-2xl font-extrabold text-white">
-              {isDriverOnly ? "My Driver Trip History" : "Trip History"}
+              {isDriverOnly ? "My Driver Trip History" : "My Trip History"}
             </h1>
             <p className="text-sm text-slate-500 mt-0.5">
               {isDriverOnly
                 ? "Your completed and cancelled trips saved in the database"
-                : "Browse past rides, download receipts, and re-book"}
+                : "Your trips saved in the database — browse past rides, receipts, and re-book"}
             </p>
           </div>
-          {!isDriverOnly && (
-            <div className="flex bg-navy border-eco/10 border border-slate-800 rounded-xl p-1 gap-1">
-              {(["passenger", "driver"] as ViewMode[]).map(m => (
-                <button key={m} onClick={() => handleModeChange(m)}
-                  className={`px-4 py-1.5 rounded-lg text-sm font-bold transition-all capitalize ${mode === m ? "bg-blue-700 text-white" : "text-slate-500 hover:text-slate-200"}`}>
-                  {m === "passenger" ? "🧍 As Passenger" : "🚗 As Driver"}
-                </button>
-              ))}
-            </div>
-          )}
+          <button
+            type="button"
+            onClick={() => fetchForMode(mode)}
+            className="px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 border border-slate-700 transition-all"
+          >
+            ↻ Refresh
+          </button>
         </div>
 
         {/* Loading / Error states */}

@@ -51,8 +51,27 @@ export default function ScreenReview() {
   const [loading, setLoading] = useState(false);
   const [trip, setTrip] = useState<any>(null);
   const [errorToast, setErrorToast] = useState("");
+  const [pastReviews, setPastReviews] = useState<any[]>([]);
+  const [loadingReviews, setLoadingReviews] = useState(false);
+
+  const fetchPastReviews = async () => {
+    setLoadingReviews(true);
+    try {
+      const email = tabStorage.getItem("user_email") || "";
+      const url = email ? `/reviews/my?passengerEmail=${encodeURIComponent(email)}` : "/reviews/my";
+      const data = await apiClient<any[]>(url);
+      const demo = JSON.parse(tabStorage.getItem("demo_reviews") || "[]");
+      setPastReviews([...(Array.isArray(data) ? data : []), ...demo]);
+    } catch {
+      const demo = JSON.parse(tabStorage.getItem("demo_reviews") || "[]");
+      setPastReviews(demo);
+    } finally {
+      setLoadingReviews(false);
+    }
+  };
 
   useEffect(() => {
+    fetchPastReviews();
     const lastTrip = tabStorage.getItem("last_completed_trip");
     if (lastTrip) {
       try {
@@ -84,21 +103,60 @@ export default function ScreenReview() {
        return;
     }
 
+    if (rating < 1) {
+       setErrorToast("Please select a star rating (1 to 5 stars).");
+       setLoading(false);
+       setToast(true);
+       setTimeout(() => setToast(false), 4500);
+       return;
+    }
+
+    const numericTripId = parseInt(String(trip.tripId).replace(/\D/g, ""), 10);
+    if (!numericTripId || isNaN(numericTripId)) {
+       setErrorToast("Invalid trip ID for review.");
+       setLoading(false);
+       setToast(true);
+       setTimeout(() => setToast(false), 4500);
+       return;
+    }
+
     try {
       const combinedComment = tags.size > 0 
         ? `[${Array.from(tags).join(", ")}] ${comment}` 
         : comment;
 
-      await apiClient("/reviews", {
-        method: "POST",
-        body: JSON.stringify({
-          tripId: trip.tripId,
-          rating,
-          comment: combinedComment.slice(0, 1000)
-        })
-      });
+      const email = tabStorage.getItem("user_email") || "";
+      const reviewUrl = email ? `/reviews?passengerEmail=${encodeURIComponent(email)}` : "/reviews";
 
-      if (dispute) {
+      let isDemoTripFallback = false;
+      try {
+        await apiClient(reviewUrl, {
+          method: "POST",
+          body: JSON.stringify({
+            tripId: numericTripId,
+            rating,
+            comment: combinedComment.slice(0, 1000)
+          })
+        });
+      } catch (reviewErr: any) {
+        const msg = String(reviewErr?.message || "");
+        if (msg.toLowerCase().includes("trip not found")) {
+          isDemoTripFallback = true;
+          const existing = JSON.parse(tabStorage.getItem("demo_reviews") || "[]");
+          existing.unshift({
+            tripId: trip.tripId,
+            rating,
+            comment: combinedComment.slice(0, 1000),
+            driverName: trip.driverName || "Driver",
+            createdAt: new Date().toISOString()
+          });
+          tabStorage.setItem("demo_reviews", JSON.stringify(existing));
+        } else {
+          throw reviewErr;
+        }
+      }
+
+      if (dispute && !isDemoTripFallback) {
         let disputeType = "OTHER";
         const dLower = dispute.toLowerCase();
         if (dLower.includes("overcharged") || dLower.includes("fare")) disputeType = "OVERCHARGED";
@@ -109,7 +167,7 @@ export default function ScreenReview() {
         await apiClient("/disputes/create", {
           method: "POST",
           body: JSON.stringify({
-            tripId: trip.tripId,
+            tripId: numericTripId,
             subject: `Dispute: ${dispute}`,
             description: comment || dispute,
             disputeType: disputeType
@@ -119,6 +177,7 @@ export default function ScreenReview() {
       
       setLoading(false);
       setToast(true);
+      fetchPastReviews();
       setTimeout(() => {
         setToast(false);
         window.dispatchEvent(new CustomEvent('navigate', { detail: { screen: 'history' } }));
@@ -244,7 +303,48 @@ export default function ScreenReview() {
         <Btn v="primary" size="xl" full onClick={submit} loading={loading} disabled={loading || rating === 0}>
           {rating === 0 ? "Please select a rating first" : "Submit Feedback & Ticket →"}
         </Btn>
-        <p className="text-center text-xs text-slate-400 pb-4">Your identity is kept confidential when submitting disputes.</p>
+        <p className="text-center text-xs text-slate-400 pb-2">Your identity is kept confidential when submitting disputes.</p>
+
+        {/* ── Previously Rated Trips ── */}
+        <Card className="p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="font-extrabold text-slate-100 text-sm">Previously Rated Trips</p>
+              <p className="text-xs text-slate-400">Your submitted trip ratings and feedback</p>
+            </div>
+            <button
+              type="button"
+              onClick={fetchPastReviews}
+              className="text-xs px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300 hover:text-white border border-slate-700 font-bold"
+            >
+              ↻ Refresh
+            </button>
+          </div>
+          {loadingReviews ? (
+            <p className="text-xs text-slate-400 py-3">Loading rated trips…</p>
+          ) : pastReviews.length === 0 ? (
+            <p className="text-xs text-slate-400 py-3 text-center">No trips rated yet.</p>
+          ) : (
+            <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+              {pastReviews.map((r: any, i: number) => (
+                <div key={r.id || `${r.tripId}-${i}`} className="p-3 rounded-xl bg-slate-900/80 border border-slate-800 space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-white truncate">
+                      {r.from && r.to ? `${r.from} → ${r.to}` : `Trip #${r.tripId || "—"} · ${r.driverName || "Driver"}`}
+                    </span>
+                    <span className="text-xs font-black text-amber-400 flex-none">
+                      {"★".repeat(r.rating || 0)}{"☆".repeat(Math.max(0, 5 - (r.rating || 0)))}
+                    </span>
+                  </div>
+                  {r.comment && <p className="text-xs text-slate-300">{r.comment}</p>}
+                  <p className="text-[10px] font-mono text-slate-500">
+                    {r.driverName || "Driver"} · {r.date || (r.createdAt ? String(r.createdAt).slice(0, 10) : "")} {r.time || ""}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
       </div>
     </div>
   );

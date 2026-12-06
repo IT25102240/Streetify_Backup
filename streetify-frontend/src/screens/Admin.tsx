@@ -9,7 +9,7 @@
  *   and <StatCard> components located in src/ui.tsx for universal styling.
  * ============================================================================
  */
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Btn, Card, Pill } from "../ui";
 import { apiClient } from "../api/apiClient";
 import BranchKiosk from "./BranchKiosk";
@@ -1803,10 +1803,12 @@ function DriverTripsPanel() {
   const [filterDriverId, setFilterDriverId] = useState<string>("ALL");
   const [filterStatus, setFilterStatus] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState<string>("");
+  const filterDriverIdRef = useRef<string>("ALL");
+  filterDriverIdRef.current = filterDriverId;
 
   const fetchTrips = async (driverIdParam?: string) => {
     try {
-      const targetId = driverIdParam ?? filterDriverId;
+      const targetId = driverIdParam ?? filterDriverIdRef.current;
       const url = targetId && targetId !== "ALL"
         ? `/module-admin/driver-trips?driverId=${encodeURIComponent(targetId)}`
         : '/module-admin/driver-trips';
@@ -1821,7 +1823,11 @@ function DriverTripsPanel() {
     const unsub = tripSyncService.subscribeAll(() => {
       fetchTrips();
     });
-    return () => unsub();
+    const timer = setInterval(() => { fetchTrips(); }, 10000);
+    return () => {
+      unsub();
+      clearInterval(timer);
+    };
   }, []);
 
   const handleAdd = async () => {
@@ -1947,6 +1953,7 @@ function DriverTripsPanel() {
             placeholder="Search driver, passenger, route…"
             className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-emerald-500"
           />
+          <Btn size="sm" v="secondary" onClick={() => fetchTrips()}>↻ Refresh</Btn>
           <Btn size="sm" onClick={handleAdd}>+ Add Trip</Btn>
         </div>
       </div>
@@ -1988,7 +1995,14 @@ function DriverTripsPanel() {
                 <td className="px-4 py-3"><Pill color={t.status === "COMPLETED" ? "green" : t.status === "CANCELLED" ? "red" : "blue"}>{t.status}</Pill></td>
                 <td className="px-4 py-3 flex gap-2">
                   <Btn size="xs" v="primary" onClick={() => handleManageTrip(t)}>Manage Trip</Btn>
-                  <Btn size="xs" v="secondary" onClick={() => { if (t.driver) setSelectedDriver(t.driver); else showToast("No driver assigned to this trip.", "error"); }}>Dossier</Btn>
+                  <Btn size="xs" v="secondary" onClick={() => {
+                    if (t.driver) {
+                      const fullDriver = drivers.find((d: any) => d.id === t.driver.id);
+                      setSelectedDriver(fullDriver ? { ...t.driver, ...fullDriver } : t.driver);
+                    } else {
+                      showToast("No driver assigned to this trip.", "error");
+                    }
+                  }}>Dossier</Btn>
                   <Btn size="xs" v="danger" onClick={() => handleDelete(t.id)}>Delete</Btn>
                 </td>
               </tr>
@@ -2257,7 +2271,11 @@ function MithunReviewDashboard() {
     } catch (e) { console.error(e); }
   };
 
-  useEffect(() => { fetchReviews(); }, []);
+  useEffect(() => {
+    fetchReviews();
+    const timer = setInterval(fetchReviews, 10000);
+    return () => clearInterval(timer);
+  }, []);
 
   const total = reviews.length || 150;
   const fiveStar = reviews.filter(r => r.rating === 5).length || 112;
@@ -2368,7 +2386,11 @@ function ReviewsPanel() {
     } catch (e) { console.error(e); }
   };
 
-  useEffect(() => { fetchReviews(); }, []);
+  useEffect(() => {
+    fetchReviews();
+    const timer = setInterval(fetchReviews, 10000);
+    return () => clearInterval(timer);
+  }, []);
 
   const deleteReview = async (id: number) => {
     try {
